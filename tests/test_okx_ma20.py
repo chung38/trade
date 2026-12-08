@@ -10,6 +10,7 @@ from core.live.okx_ma20 import (
     FORCE_FLAT_FROM, H1, H4, NO_NEW_ENTRY_FROM, Ma20Runner, _closed, decide_ma20,
 )
 from core.live.okx_orb import DAY_SECONDS, DayState, load_okx_broker_class
+from okx_fakes import FakeExchange
 
 DAY = 20000 * DAY_SECONDS            # 某個 UTC 日的 00:00
 
@@ -81,48 +82,6 @@ def test_no_new_entry_late_and_forced_flat_and_daily_cap():
     capped = DayState(day=DAY // DAY_SECONDS, trades_today=3)
     b1 = bars_1h(CROSS, DAY + 5 * H1)
     assert decide_ma20(capped, b1, UP_4H, DAY + 6 * H1 + 5, max_trades=3).kind == "none"
-
-
-class FakeExchange:
-    def __init__(self):
-        self.markets = {"BTC/USDT": {"symbol": "BTC/USDT", "spot": True, "active": True,
-                                     "limits": {"amount": {"min": 0.00001},
-                                                "cost": {"min": 1}}}}
-        self.ohlcv = {"1h": [], "4h": []}
-        self.price = 100.0
-        self.base_free = 0.0
-        self.orders = []
-
-    def set_sandbox_mode(self, enabled):
-        pass
-
-    def load_markets(self):
-        return self.markets
-
-    def fetch_ohlcv(self, symbol, timeframe, since=None, limit=None):
-        return [[b[0] * 1000, *b[1:], 1.0] for b in self.ohlcv[timeframe]]
-
-    def fetch_ticker(self, symbol):
-        return {"last": self.price}
-
-    def fetch_balance(self):
-        return {"USDT": {"free": 1000, "total": 1000}, "BTC": {"free": self.base_free},
-                "total": {"USDT": 1000, "BTC": self.base_free}}
-
-    def amount_to_precision(self, symbol, amount):
-        return f"{int(amount * 1e6) / 1e6:.6f}"
-
-    def create_order(self, symbol, type_, side, amount, price, params):
-        self.orders.append((side, amount))
-        self.base_free += amount * 0.999 if side == "buy" else -amount
-        return {"id": str(len(self.orders))}
-
-    def fetch_order(self, order_id, symbol):
-        side, amount = self.orders[int(order_id) - 1]
-        fee = ({"cost": amount * 0.001, "currency": "BTC"} if side == "buy"
-               else {"cost": amount * self.price * 0.001, "currency": "USDT"})
-        return {"id": order_id, "filled": amount, "average": self.price,
-                "status": "closed", "fee": fee}
 
 
 def _runner(tmp_path, demo=True, max_trades=3):
