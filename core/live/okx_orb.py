@@ -69,6 +69,7 @@ class DayState:
     range_high: Optional[float] = None
     range_low: Optional[float] = None
     traded: bool = False             # 今天是否已進場過
+    trades_today: int = 0            # 今天嘗試進場的次數(含失敗)
     qty: float = 0.0                 # 目前持有數量(0 = 空手)
     entry_price: float = 0.0
     entry_cost: float = 0.0          # 實際付出的報價幣金額
@@ -151,6 +152,10 @@ def _append_trade(path: Path, row: dict) -> None:
 
 
 class OrbRunner:
+    """執行器:下單、記錄、存檔。規則由 decide_action() 決定,子類別可替換。"""
+
+    TAG = "ORB"
+
     def __init__(self, broker, symbol: str, budget: float, state_path: Path,
                  trades_path: Path, log=print, sleep=time.sleep):
         if getattr(broker, "demo", None) is not True:
@@ -202,6 +207,10 @@ class OrbRunner:
             pass
         return filled * 0.001
 
+    def decide_action(self, st: DayState, now: int) -> Action:
+        today = now // DAY_SECONDS
+        return decide(st, self._today_bars(now) if st.day == today else [], now)
+
     def _free_base(self) -> float:
         base_ccy = self.symbol.split("/")[0]
         bal = self.broker.exchange.fetch_balance()
@@ -227,15 +236,16 @@ class OrbRunner:
         today = now // DAY_SECONDS
         st = self.state
         if st.day != today and st.qty <= 0:
-            self.state = st = DayState(day=today)
+            self.state = st = DayState(day=today, last_bar_seen=st.last_bar_seen)
 
-        action = decide(st, self._today_bars(now) if st.day == today else [], now)
+        action = self.decide_action(st, now)
         if action.kind == "buy":
             price = self.broker.get_price(self.symbol)
             qty = self.budget / price
             result = self.broker.place_order(Order(self.symbol, OrderSide.BUY, qty,
-                                                   client_tag="orb_entry"))
-            st.traded = True            # 下單失敗也不再重試,避免一天亂下多張
+                                                   client_tag=f"{self.TAG}_entry"))
+            st.traded = True            # 下單失敗也算一次,避免同一個訊號重複下單
+            st.trades_today += 1
             if result.ok and result.filled_quantity <= 0:
                 result = self._wait_fill(result)
             if result.ok and result.filled_quantity > 0:
@@ -256,7 +266,7 @@ class OrbRunner:
                 st.save(self.state_path)
                 return action
             result = self.broker.place_order(Order(self.symbol, OrderSide.SELL, sell_qty,
-                                                   client_tag="orb_exit"))
+                                                   client_tag=f"{self.TAG}_exit"))
             if result.ok:
                 exit_price = result.avg_price or self.broker.get_price(self.symbol)
                 proceeds = exit_price * sell_qty
@@ -273,12 +283,12 @@ class OrbRunner:
                     "quantity": sell_qty,
                     "pnl": round(pnl, 8),
                     "pnl_currency": self.symbol.split("/")[1],
-                    "tag": f"ORB:{action.reason}",
+                    "tag": f"{self.TAG}:{action.reason}",
                 })
                 self.log(f"賣出 {sell_qty} {self.symbol} @ {exit_price}({action.reason})")
                 st.qty = 0.0
                 if st.day != today:
-                    self.state = st = DayState(day=today)
+                    self.state = st = DayState(day=today, last_bar_seen=st.last_bar_seen)
             else:
                 self.log(f"賣出失敗,下一輪重試:{result.message}")
         st.save(self.state_path)
@@ -305,23 +315,9 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--poll", type=int, default=30, help="每幾秒檢查一次")
     args = parser.parse_args(argv)
 
-    missing = [k for k in ("OKX_API_KEY", "OKX_API_SECRET", "OKX_API_PASSPHRASE")
-               if not os.environ.get(k)]
-    if missing:
-        print("⛔ 缺少環境變數:" + ", ".join(missing) + "(請用 OKX 模擬交易的 API key)")
+    broker = build_demo_broker()
+    if broker is None:
         return 2
-
-    try:
-        import ccxt  # noqa: F401
-    except ImportError:
-        print('⛔ 尚未安裝 ccxt。請先執行:pip install -e ".[okx]"')
-        return 2
-
-    OKXBroker = load_okx_broker_class()
-    broker = OKXBroker(os.environ["OKX_API_KEY"], os.environ["OKX_API_SECRET"],
-                       os.environ["OKX_API_PASSPHRASE"], demo=True)
-    broker.connect()
-    broker.confirm_live_trading(i_understand_the_risk=True)   # 模擬盤:假錢
     symbol = broker.normalize_symbol(args.symbol)
     runner = OrbRunner(broker, symbol, args.budget, Path(args.state), Path(args.trades))
     try:
@@ -329,6 +325,26 @@ def main(argv: Optional[list] = None) -> int:
     except KeyboardInterrupt:
         print("已停止。持倉狀態已存檔,重開會接續。")
     return 0
+
+
+def build_demo_broker():
+    """檢查環境並建立已連線、只連模擬盤的 OKXBroker;條件不足時印出原因並回傳 None。"""
+    missing = [k for k in ("OKX_API_KEY", "OKX_API_SECRET", "OKX_API_PASSPHRASE")
+               if not os.environ.get(k)]
+    if missing:
+        print("⛔ 缺少環境變數:" + ", ".join(missing) + "(請用 OKX 模擬交易的 API key)")
+        return None
+    try:
+        import ccxt  # noqa: F401
+    except ImportError:
+        print('⛔ 尚未安裝 ccxt。請先執行:pip install -e ".[okx]"')
+        return None
+    OKXBroker = load_okx_broker_class()
+    broker = OKXBroker(os.environ["OKX_API_KEY"], os.environ["OKX_API_SECRET"],
+                       os.environ["OKX_API_PASSPHRASE"], demo=True)
+    broker.connect()
+    broker.confirm_live_trading(i_understand_the_risk=True)   # 模擬盤:假錢
+    return broker
 
 
 if __name__ == "__main__":
