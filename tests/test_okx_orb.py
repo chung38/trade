@@ -186,3 +186,13 @@ def test_trade_log_is_readable_by_analyzer(tmp_path):
     trades = load_trades(str(tmp_path / "trades.csv"))
     assert len(trades) == 3
     assert all(t.pnl is not None for t in trades)
+
+
+def test_state_and_trade_log_create_missing_folder(tmp_path):
+    from core.live.okx_orb import _append_trade
+
+    folder = tmp_path / "bot-state" / "nested"
+    DayState(day=1, qty=0.5).save(folder / "state.json")
+    assert DayState.load(folder / "state.json").qty == 0.5
+    _append_trade(folder / "trades.csv", {"symbol": "BTCUSDT", "pnl": 1})
+    assert (folder / "trades.csv").read_text(encoding="utf-8").startswith("symbol,pnl")

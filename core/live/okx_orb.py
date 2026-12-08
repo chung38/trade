@@ -87,6 +87,7 @@ class DayState:
         return cls(**known)
 
     def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, path)
@@ -143,6 +144,7 @@ def _iso(ts: int) -> str:
 
 
 def _append_trade(path: Path, row: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     new = not path.exists()
     with path.open("a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(row))
@@ -313,6 +315,8 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--state", default="okx_orb_state.json")
     parser.add_argument("--trades", default="okx_orb_trades.csv")
     parser.add_argument("--poll", type=int, default=30, help="每幾秒檢查一次")
+    parser.add_argument("--once", action="store_true",
+                        help="只檢查一次就結束(給雲端排程用)")
     args = parser.parse_args(argv)
 
     broker = build_demo_broker()
@@ -320,6 +324,10 @@ def main(argv: Optional[list] = None) -> int:
         return 2
     symbol = broker.normalize_symbol(args.symbol)
     runner = OrbRunner(broker, symbol, args.budget, Path(args.state), Path(args.trades))
+    if args.once:
+        action = runner.step()
+        print(f"[{runner.TAG}] {action.kind}: {action.reason}")
+        return 0
     try:
         runner.run_forever(args.poll)
     except KeyboardInterrupt:

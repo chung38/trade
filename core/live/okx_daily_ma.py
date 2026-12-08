@@ -72,6 +72,8 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--state", default="okx_daily_ma_state.json")
     parser.add_argument("--trades", default="okx_daily_ma_trades.csv")
     parser.add_argument("--poll", type=int, default=300, help="每幾秒檢查一次")
+    parser.add_argument("--once", action="store_true",
+                        help="只檢查一次就結束(給雲端排程用)")
     args = parser.parse_args(argv)
 
     broker = build_demo_broker()
@@ -80,6 +82,10 @@ def main(argv: Optional[list] = None) -> int:
     symbol = broker.normalize_symbol(args.symbol)
     runner = DailyMaRunner(broker, symbol, args.budget, Path(args.state), Path(args.trades),
                            ma_len=args.ma)
+    if args.once:
+        action = runner.step()
+        print(f"[{runner.TAG}] {action.kind}: {action.reason}")
+        return 0
     try:
         runner.run_forever(args.poll)
     except KeyboardInterrupt:

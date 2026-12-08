@@ -1,0 +1,83 @@
+# OKX 自動交易機器人(雲端排程)
+#
+# 每小時跑一次 20MA 當沖與日線 50MA,不需要開著自己的電腦。
+# 預設只連 OKX 模擬交易(假錢)。啟用方式見 docs/okx-cloud-bot.md:
+#   1. Settings → Secrets and variables → Actions → Secrets:
+#      OKX_API_KEY、OKX_API_SECRET、OKX_API_PASSPHRASE(模擬盤的 key)
+#   2. 同一頁的 Variables:OKX_BOT_ENABLED = true
+# 排程只在預設分支(main)上執行。
+name: OKX bot
+
+on:
+  schedule:
+    - cron: "3 * * * *"      # 每小時第 3 分鐘(1 小時 K 剛收完)
+    - cron: "56 23 * * *"    # UTC 23:56(台灣 07:56)當沖收盤前平倉
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-bot
+  cancel-in-progress: false
+
+jobs:
+  trade:
+    if: vars.OKX_BOT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OKX_API_KEY: ${{ secrets.OKX_API_KEY }}
+      OKX_API_SECRET: ${{ secrets.OKX_API_SECRET }}
+      OKX_API_PASSPHRASE: ${{ secrets.OKX_API_PASSPHRASE }}
+      SYMBOL: ${{ vars.OKX_SYMBOL || 'BTC/USDT' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -e ".[okx]"
+
+      - name: Restore bot state
+        uses: actions/cache/restore@v4
+        with:
+          path: bot-state
+          key: okx-bot-state-${{ github.run_id }}
+          restore-keys: okx-bot-state-
+
+      - name: 20MA day trading (1H/4H)
+        if: vars.OKX_MA20_ENABLED != 'false'
+        run: >
+          python -m core.live.okx_ma20 --once --symbol "$SYMBOL"
+          --budget "${{ vars.OKX_MA20_BUDGET || '100' }}"
+          --state bot-state/okx_ma20_state.json
+          --trades bot-state/okx_ma20_trades.csv
+
+      - name: Daily 50MA trend
+        if: always() && vars.OKX_DAILY_ENABLED != 'false'
+        run: >
+          python -m core.live.okx_daily_ma --once --symbol "$SYMBOL"
+          --budget "${{ vars.OKX_DAILY_BUDGET || '100' }}"
+          --state bot-state/okx_daily_ma_state.json
+          --trades bot-state/okx_daily_ma_trades.csv
+
+      - name: Save bot state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: bot-state
+          key: okx-bot-state-${{ github.run_id }}
+
+      - name: Upload trade logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: okx-bot-state
+          path: bot-state
+          retention-days: 30
+          if-no-files-found: ignore
+          overwrite: true
