@@ -16,6 +16,8 @@
 3. GitHub 專案頁 → Settings → Secrets and variables → Actions：
    - **Secrets** 分頁按 New repository secret，新增三個：
      `OKX_API_KEY`、`OKX_API_SECRET`、`OKX_API_PASSPHRASE`
+   - 也可以放在 Settings → Environments 裡名為 `Configure API key` 的環境；
+     環境名稱不同的話，新增 repository variable `OKX_ENVIRONMENT` 填入環境名稱。
 4. Actions 分頁 → 左邊選「OKX bot」→ Run workflow，手動跑一次確認沒有錯誤。
 
 ## 可調整的設定（Variables，可不填）
