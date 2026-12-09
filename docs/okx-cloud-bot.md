@@ -16,7 +16,6 @@
 3. GitHub 專案頁 → Settings → Secrets and variables → Actions：
    - **Secrets** 分頁按 New repository secret，新增三個：
      `OKX_API_KEY`、`OKX_API_SECRET`、`OKX_API_PASSPHRASE`
-   - **Variables** 分頁按 New repository variable，新增 `OKX_BOT_ENABLED`，值填 `true`
 4. Actions 分頁 → 左邊選「OKX bot」→ Run workflow，手動跑一次確認沒有錯誤。
 
 ## 可調整的設定（Variables，可不填）
@@ -29,7 +28,7 @@
 | `OKX_MA20_ENABLED` | `true` | 填 `false` 就停掉 20MA 當沖 |
 | `OKX_DAILY_ENABLED` | `true` | 填 `false` 就停掉日線 50MA |
 
-要全部停止：把 `OKX_BOT_ENABLED` 改成 `false`。
+要全部停止：在 **Variables** 分頁新增 `OKX_BOT_ENABLED`，值填 `false`。
 
 ## 看結果
 

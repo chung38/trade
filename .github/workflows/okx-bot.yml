@@ -4,7 +4,7 @@
 # 預設只連 OKX 模擬交易(假錢)。啟用方式見 docs/okx-cloud-bot.md:
 #   1. Settings → Secrets and variables → Actions → Secrets:
 #      OKX_API_KEY、OKX_API_SECRET、OKX_API_PASSPHRASE(模擬盤的 key)
-#   2. 同一頁的 Variables:OKX_BOT_ENABLED = true
+#   2. 要暫停時:同一頁的 Variables 新增 OKX_BOT_ENABLED = false
 # 排程只在預設分支(main)上執行。
 name: OKX bot
 
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   trade:
-    if: vars.OKX_BOT_ENABLED == 'true'
+    if: vars.OKX_BOT_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
