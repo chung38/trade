@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     # Secrets may live in this GitHub Environment (Settings -> Environments).
     # Repository-level secrets are still read as well.
-    environment: ${{ vars.OKX_ENVIRONMENT || 'Configure API key' }}
+    environment: ${{ vars.OKX_ENVIRONMENT || 'API key' }}
     timeout-minutes: 10
     env:
       OKX_API_KEY: ${{ secrets.OKX_API_KEY }}
