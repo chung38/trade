@@ -1,6 +1,8 @@
 # OKX 自動交易機器人(雲端排程)
 #
-# 每小時跑一次 20MA 當沖與日線 50MA,不需要開著自己的電腦。
+# 20MA 當沖與日線 50MA,每 5 分鐘檢查一次,不需要開著自己的電腦。
+# GitHub 的排程常常好幾個小時才觸發一次,所以每次執行會持續跑約 5.5 小時,
+# 結束前自己再觸發下一次,讓機器人接力不中斷。排程只是斷掉時的備援。
 # 預設只連 OKX 模擬交易(假錢)。啟用方式見 docs/okx-cloud-bot.md:
 #   1. Settings → Secrets and variables → Actions → Secrets:
 #      OKX_API_KEY、OKX_API_SECRET、OKX_API_PASSPHRASE(模擬盤的 key)
@@ -16,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: write   # 結束前觸發下一次執行
 
 concurrency:
   group: okx-bot
@@ -28,7 +31,7 @@ jobs:
     # Secrets may live in this GitHub Environment (Settings -> Environments).
     # Repository-level secrets are still read as well.
     environment: ${{ vars.OKX_ENVIRONMENT || 'API key' }}
-    timeout-minutes: 10
+    timeout-minutes: 350
     env:
       OKX_API_KEY: ${{ secrets.OKX_API_KEY }}
       OKX_API_SECRET: ${{ secrets.OKX_API_SECRET }}
@@ -52,21 +55,38 @@ jobs:
           key: okx-bot-state-${{ github.run_id }}
           restore-keys: okx-bot-state-
 
-      - name: 20MA day trading (1H/4H)
-        if: vars.OKX_MA20_ENABLED != 'false'
-        run: >
-          python -m core.live.okx_ma20 --once --symbol "$SYMBOL"
-          --budget "${{ vars.OKX_MA20_BUDGET || '100' }}"
-          --state bot-state/okx_ma20_state.json
-          --trades bot-state/okx_ma20_trades.csv
-
-      - name: Daily 50MA trend
-        if: always() && vars.OKX_DAILY_ENABLED != 'false'
-        run: >
-          python -m core.live.okx_daily_ma --once --symbol "$SYMBOL"
-          --budget "${{ vars.OKX_DAILY_BUDGET || '100' }}"
-          --state bot-state/okx_daily_ma_state.json
-          --trades bot-state/okx_daily_ma_trades.csv
+      - name: Run bots (every 5 minutes for about 5.5 hours)
+        env:
+          MA20_ON: ${{ vars.OKX_MA20_ENABLED != 'false' }}
+          DAILY_ON: ${{ vars.OKX_DAILY_ENABLED != 'false' }}
+          MA20_BUDGET: ${{ vars.OKX_MA20_BUDGET || '100' }}
+          DAILY_BUDGET: ${{ vars.OKX_DAILY_BUDGET || '100' }}
+          RUN_SECONDS: ${{ vars.OKX_RUN_SECONDS || '19800' }}
+          POLL_SECONDS: ${{ vars.OKX_POLL_SECONDS || '300' }}
+        run: |
+          end=$((SECONDS + RUN_SECONDS))
+          ok=0; failed=0
+          while :; do
+            if [ "$MA20_ON" = "true" ]; then
+              if python -m core.live.okx_ma20 --once --symbol "$SYMBOL" \
+                  --budget "$MA20_BUDGET" \
+                  --state bot-state/okx_ma20_state.json \
+                  --trades bot-state/okx_ma20_trades.csv
+              then ok=$((ok+1)); else failed=$((failed+1)); fi
+            fi
+            if [ "$DAILY_ON" = "true" ]; then
+              if python -m core.live.okx_daily_ma --once --symbol "$SYMBOL" \
+                  --budget "$DAILY_BUDGET" \
+                  --state bot-state/okx_daily_ma_state.json \
+                  --trades bot-state/okx_daily_ma_trades.csv
+              then ok=$((ok+1)); else failed=$((failed+1)); fi
+            fi
+            [ "$SECONDS" -ge "$end" ] && break
+            sleep "$POLL_SECONDS"
+          done
+          echo "checks ok=$ok failed=$failed"
+          # Fail the run (so it shows red) only if nothing worked at all.
+          if [ "$ok" -eq 0 ] && [ "$failed" -gt 0 ]; then exit 1; fi
 
       - name: Save bot state
         if: always()
@@ -84,3 +104,12 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
           overwrite: true
+
+      - name: Start the next run
+        if: ${{ !cancelled() && vars.OKX_BOT_ENABLED != 'false' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh api -X POST
+          "repos/${{ github.repository }}/actions/workflows/okx-bot.yml/dispatches"
+          -f ref=main
